@@ -18,8 +18,25 @@ import iCalendarPlugin from "@fullcalendar/icalendar";
 
 // There is an issue with FullCalendar RRule support around DST boundaries which is fixed by this monkeypatch:
 // https://github.com/fullcalendar/fullcalendar/issues/5273#issuecomment-1360459342
+const originalRRuleExpand = rrulePlugin.recurringTypes[0].expand;
+
+export const getRRuleSetDtstart = (rruleSet: any): Date | undefined => {
+    const dtstart =
+        rruleSet?._dtstart ||
+        rruleSet?._rrule?.[0]?.origOptions?.dtstart ||
+        rruleSet?._rrule?.[0]?.options?.dtstart;
+    return dtstart instanceof Date ? dtstart : undefined;
+};
+
 rrulePlugin.recurringTypes[0].expand = function (errd, fr, de) {
-    const hours = errd.rruleSet._dtstart.getHours();
+    if (!errd.isTimeZoneSpecified) {
+        return originalRRuleExpand(errd, fr, de);
+    }
+    const dtstart = getRRuleSetDtstart(errd.rruleSet);
+    if (!dtstart) {
+        return originalRRuleExpand(errd, fr, de);
+    }
+    const hours = dtstart.getHours();
     return errd.rruleSet
         .between(de.toDate(fr.start), de.toDate(fr.end), true)
         .map((d: Date) => {
