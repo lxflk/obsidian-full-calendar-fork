@@ -88,6 +88,12 @@ const RRULE_FREQUENCIES: Record<RecurrenceUnit, Options["freq"]> = {
     month: RRule.MONTHLY,
     year: RRule.YEARLY,
 };
+const RRULE_FREQUENCY_NAMES: Record<RecurrenceUnit, string> = {
+    day: "daily",
+    week: "weekly",
+    month: "monthly",
+    year: "yearly",
+};
 const RRULE_WEEKDAYS: Record<DayOfWeek, Weekday> = {
     U: RRule.SU,
     M: RRule.MO,
@@ -96,6 +102,15 @@ const RRULE_WEEKDAYS: Record<DayOfWeek, Weekday> = {
     R: RRule.TH,
     F: RRule.FR,
     S: RRule.SA,
+};
+const RRULE_WEEKDAY_NAMES: Record<DayOfWeek, string> = {
+    U: "SU",
+    M: "MO",
+    T: "TU",
+    W: "WE",
+    R: "TH",
+    F: "FR",
+    S: "SA",
 };
 
 const recurringEventProps = (
@@ -147,6 +162,35 @@ const datePropToIsoDate = (value: unknown): string | undefined => {
         return value.slice(0, 10);
     }
     return undefined;
+};
+
+const getAllDayRRule = (
+    frontmatter: Extract<OFCEvent, { type: "recurring" }>,
+    repeatEvery: number,
+    repeatUnit: RecurrenceUnit,
+    daysOfWeek: DayOfWeek[]
+) => {
+    const rrule: {
+        freq: string;
+        interval: number;
+        dtstart: string;
+        until?: string;
+        byweekday?: string[];
+    } = {
+        freq: RRULE_FREQUENCY_NAMES[repeatUnit],
+        interval: repeatEvery,
+        dtstart: frontmatter.startRecur as string,
+    };
+    if (repeatUnit === "week" && daysOfWeek.length > 0) {
+        rrule.byweekday = daysOfWeek.map((day) => RRULE_WEEKDAY_NAMES[day]);
+    }
+    if (frontmatter.endRecur) {
+        rrule.until =
+            DateTime.fromISO(frontmatter.endRecur)
+                .minus({ days: 1 })
+                .toISODate() || undefined;
+    }
+    return rrule;
 };
 
 export function dateEndpointsToFrontmatter(
@@ -219,7 +263,14 @@ export function toEventInput(
 
             event = {
                 ...event,
-                rrule: new RRule(options).toString(),
+                rrule: frontmatter.allDay
+                    ? getAllDayRRule(
+                          frontmatter,
+                          repeatEvery,
+                          repeatUnit,
+                          daysOfWeek
+                      )
+                    : new RRule(options).toString(),
                 extendedProps: recurringEventProps(frontmatter),
             };
         }

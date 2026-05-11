@@ -55,11 +55,36 @@ describe("toEventInput", () => {
             startRecur: "2023-01-05",
         } as OFCEvent) as any;
 
-        expect(event.rrule).toContain("FREQ=MONTHLY");
-        expect(event.rrule).not.toContain("BYDAY");
+        expect(event.rrule).toMatchObject({
+            freq: "monthly",
+            interval: 1,
+            dtstart: "2023-01-05",
+        });
+        expect(event.rrule.byweekday).toBeUndefined();
         expect(event.extendedProps).toMatchObject({
             repeatEvery: 1,
             repeatUnit: "month",
+        });
+    });
+
+    it("uses floating date-only rrule values for all-day custom weekly recurrences", () => {
+        const event = toEventInput("event-id", {
+            title: "Fortnightly all-day sync",
+            allDay: true,
+            type: "recurring",
+            daysOfWeek: ["M", "R", "S"],
+            repeatEvery: 2,
+            repeatUnit: "week",
+            startRecur: "2026-05-04",
+            endRecur: "2026-05-30",
+        } as OFCEvent) as any;
+
+        expect(event.rrule).toEqual({
+            freq: "weekly",
+            interval: 2,
+            dtstart: "2026-05-04",
+            until: "2026-05-29",
+            byweekday: ["MO", "TH", "SA"],
         });
     });
 
