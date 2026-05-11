@@ -252,6 +252,52 @@ describe("schema parsing tests", () => {
                 }
             `);
         });
+        it("recurs every two weeks", () => {
+            expect(
+                parseEvent({
+                    title: "Test",
+                    allDay: true,
+                    type: "recurring",
+                    daysOfWeek: ["M"],
+                    repeatEvery: 2,
+                    repeatUnit: "week",
+                    startRecur: "2023-01-05",
+                })
+            ).toMatchInlineSnapshot(`
+                {
+                  "allDay": true,
+                  "daysOfWeek": [
+                    "M",
+                  ],
+                  "repeatEvery": 2,
+                  "repeatUnit": "week",
+                  "startRecur": "2023-01-05",
+                  "title": "Test",
+                  "type": "recurring",
+                }
+            `);
+        });
+        it("recurs monthly from the start date", () => {
+            expect(
+                parseEvent({
+                    title: "Test",
+                    allDay: true,
+                    type: "recurring",
+                    repeatEvery: 1,
+                    repeatUnit: "month",
+                    startRecur: "2023-01-05",
+                })
+            ).toMatchInlineSnapshot(`
+                {
+                  "allDay": true,
+                  "repeatEvery": 1,
+                  "repeatUnit": "month",
+                  "startRecur": "2023-01-05",
+                  "title": "Test",
+                  "type": "recurring",
+                }
+            `);
+        });
         it("recurs with start date", () => {
             expect(
                 parseEvent({

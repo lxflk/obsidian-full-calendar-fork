@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
-import { CalendarInfo, OFCEvent } from "../../types";
+import { CalendarInfo, DayOfWeek, OFCEvent, RecurrenceUnit } from "../../types";
 
 function makeChangeListener<T>(
     setState: React.Dispatch<React.SetStateAction<T>>,
@@ -11,10 +11,10 @@ function makeChangeListener<T>(
 }
 
 interface DayChoiceProps {
-    code: string;
+    code: DayOfWeek;
     label: string;
     isSelected: boolean;
-    onClick: (code: string) => void;
+    onClick: (code: DayOfWeek) => void;
 }
 const DayChoice = ({ code, label, isSelected, onClick }: DayChoiceProps) => (
     <button
@@ -39,7 +39,7 @@ const DayChoice = ({ code, label, isSelected, onClick }: DayChoiceProps) => (
     </button>
 );
 
-const DAY_MAP = {
+const DAY_MAP: Record<DayOfWeek, string> = {
     U: "Sunday",
     M: "Monday",
     T: "Tuesday",
@@ -53,26 +53,48 @@ const DaySelect = ({
     value: days,
     onChange,
 }: {
-    value: string[];
-    onChange: (days: string[]) => void;
+    value: DayOfWeek[];
+    onChange: (days: DayOfWeek[]) => void;
 }) => {
     return (
         <div>
-            {Object.entries(DAY_MAP).map(([code, label]) => (
-                <DayChoice
-                    key={code}
-                    code={code}
-                    label={label}
-                    isSelected={days.includes(code)}
-                    onClick={() =>
-                        days.includes(code)
-                            ? onChange(days.filter((c) => c !== code))
-                            : onChange([code, ...days])
-                    }
-                />
-            ))}
+            {(Object.entries(DAY_MAP) as [DayOfWeek, string][]).map(
+                ([code, label]) => (
+                    <DayChoice
+                        key={code}
+                        code={code}
+                        label={label}
+                        isSelected={days.includes(code)}
+                        onClick={() =>
+                            days.includes(code)
+                                ? onChange(days.filter((c) => c !== code))
+                                : onChange([code, ...days])
+                        }
+                    />
+                )
+            )}
         </div>
     );
+};
+
+const DAY_CODES: DayOfWeek[] = ["U", "M", "T", "W", "R", "F", "S"];
+
+const REPEAT_UNITS: RecurrenceUnit[] = ["day", "week", "month", "year"];
+
+const dayCodeFromDate = (date: string): DayOfWeek | undefined => {
+    const parsed = DateTime.fromISO(date);
+    if (parsed.invalidReason) {
+        return undefined;
+    }
+    return DAY_CODES[parsed.weekday % 7];
+};
+
+const parsePositiveInt = (value: string): number => {
+    const parsed = parseInt(value, 10);
+    if (Number.isNaN(parsed) || parsed < 1) {
+        return 1;
+    }
+    return parsed;
 };
 
 interface EditEventProps {
@@ -128,9 +150,19 @@ export const EditEvent = ({
     const [isRecurring, setIsRecurring] = useState(
         initialEvent?.type === "recurring" || false
     );
-    const [endRecur, setEndRecur] = useState("");
+    const [endRecur, setEndRecur] = useState(
+        initialEvent?.type === "recurring" ? initialEvent.endRecur || "" : ""
+    );
+    const [repeatEvery, setRepeatEvery] = useState(
+        initialEvent?.type === "recurring" ? initialEvent.repeatEvery || 1 : 1
+    );
+    const [repeatUnit, setRepeatUnit] = useState<RecurrenceUnit>(
+        initialEvent?.type === "recurring"
+            ? initialEvent.repeatUnit || "week"
+            : "week"
+    );
 
-    const [daysOfWeek, setDaysOfWeek] = useState<string[]>(
+    const [daysOfWeek, setDaysOfWeek] = useState<DayOfWeek[]>(
         (initialEvent?.type === "recurring" ? initialEvent.daysOfWeek : []) ||
             []
     );
@@ -162,6 +194,17 @@ export const EditEvent = ({
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        const dayFromDate = date ? dayCodeFromDate(date) : undefined;
+        const effectiveDaysOfWeek: DayOfWeek[] =
+            repeatUnit === "week"
+                ? daysOfWeek.length
+                    ? daysOfWeek
+                    : dayFromDate
+                    ? [dayFromDate]
+                    : []
+                : [];
+        const shouldWriteDaysOfWeek =
+            repeatUnit === "week" || initialEvent?.type === "recurring";
         await submit(
             {
                 ...{ title },
@@ -171,15 +214,11 @@ export const EditEvent = ({
                 ...(isRecurring
                     ? {
                           type: "recurring",
-                          daysOfWeek: daysOfWeek as (
-                              | "U"
-                              | "M"
-                              | "T"
-                              | "W"
-                              | "R"
-                              | "F"
-                              | "S"
-                          )[],
+                          ...(shouldWriteDaysOfWeek
+                              ? { daysOfWeek: effectiveDaysOfWeek }
+                              : {}),
+                          repeatEvery,
+                          repeatUnit,
                           startRecur: date || undefined,
                           endRecur: endRecur || undefined,
                       }
@@ -193,6 +232,10 @@ export const EditEvent = ({
             calendarIndex
         );
     };
+
+    const startDateRequired =
+        isRecurring &&
+        (repeatUnit !== "week" || repeatEvery > 1 || daysOfWeek.length === 0);
 
     return (
         <>
@@ -309,16 +352,49 @@ export const EditEvent = ({
 
                 {isRecurring && (
                     <>
-                        <DaySelect
-                            value={daysOfWeek}
-                            onChange={setDaysOfWeek}
-                        />
+                        <p>
+                            <label htmlFor="repeatEvery">Repeats every </label>
+                            <input
+                                type="number"
+                                id="repeatEvery"
+                                min="1"
+                                step="1"
+                                value={repeatEvery}
+                                required
+                                onChange={makeChangeListener(
+                                    setRepeatEvery,
+                                    parsePositiveInt
+                                )}
+                                style={{ width: "4rem" }}
+                            />
+                            <select
+                                id="repeatUnit"
+                                value={repeatUnit}
+                                onChange={makeChangeListener(
+                                    setRepeatUnit,
+                                    (x) => x as RecurrenceUnit
+                                )}
+                            >
+                                {REPEAT_UNITS.map((unit) => (
+                                    <option key={unit} value={unit}>
+                                        {unit}
+                                    </option>
+                                ))}
+                            </select>
+                        </p>
+                        {repeatUnit === "week" && (
+                            <DaySelect
+                                value={daysOfWeek}
+                                onChange={setDaysOfWeek}
+                            />
+                        )}
                         <p>
                             Starts recurring
                             <input
                                 type="date"
                                 id="startDate"
                                 value={date}
+                                required={startDateRequired}
                                 // @ts-ignore
                                 onChange={makeChangeListener(setDate, (x) => x)}
                             />

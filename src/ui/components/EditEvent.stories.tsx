@@ -83,6 +83,8 @@ export const RecurringEvent: Story = () => (
             startTime: "12:00",
             endTime: "13:30",
             daysOfWeek: ["M", "R"],
+            repeatEvery: 2,
+            repeatUnit: "week",
         }}
     ></EventModal>
 );

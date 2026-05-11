@@ -5,7 +5,7 @@ import { ObsidianInterface } from "src/ObsidianAdapter";
 import { MockApp, MockAppBuilder } from "../../test_helpers/AppBuilder";
 import { FileBuilder } from "../../test_helpers/FileBuilder";
 import { OFCEvent } from "src/types";
-import FullNoteCalendar from "./FullNoteCalendar";
+import FullNoteCalendar, { modifyFrontmatterString } from "./FullNoteCalendar";
 import { parseEvent } from "../types/schema";
 
 async function assertFailed(func: () => Promise<any>, message: RegExp) {
@@ -274,6 +274,57 @@ describe("Note Calendar Tests", () => {
             type: single
             date: 2022-01-01
             endDate: null
+            ---
+            "
+        `);
+    });
+
+    it("replaces block list frontmatter values without leaving stale list items", () => {
+        const page = `---
+title: ME Lecture
+uid: 20260216125715576
+type: recurring
+startTime: 10:15
+endTime: 12:00
+allDay: false
+notifyLevel: 2
+daysOfWeek:
+  - W
+  - M
+startRecur: 2026-02-16
+endRecur: 2026-05-30
+alarmOffsetMin: 40
+---
+`;
+
+        expect(
+            modifyFrontmatterString(page, {
+                title: "ME Lecture",
+                type: "recurring",
+                startTime: "10:15",
+                endTime: "12:00",
+                allDay: false,
+                daysOfWeek: ["W", "M"],
+                startRecur: "2026-02-16",
+                endRecur: "2026-05-30",
+                repeatEvery: 1,
+                repeatUnit: "week",
+            } as Partial<OFCEvent>)
+        ).toMatchInlineSnapshot(`
+            "---
+            title: ME Lecture
+            uid: 20260216125715576
+            type: recurring
+            startTime: 10:15
+            endTime: 12:00
+            allDay: false
+            notifyLevel: 2
+            daysOfWeek: [W,M]
+            startRecur: 2026-02-16
+            endRecur: 2026-05-30
+            alarmOffsetMin: 40
+            repeatEvery: 1
+            repeatUnit: week
             ---
             "
         `);

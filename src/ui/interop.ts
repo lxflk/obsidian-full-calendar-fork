@@ -1,8 +1,8 @@
 import { EventApi, EventInput } from "@fullcalendar/core";
-import { OFCEvent } from "../types";
+import { DayOfWeek, OFCEvent, RecurrenceUnit } from "../types";
 
 import { DateTime, Duration } from "luxon";
-import { rrulestr } from "rrule";
+import { Options, RRule, Weekday, rrulestr } from "rrule";
 
 /*
  * Functions for converting between the types used by the FullCalendar view plugin and types used internally by Obsidian Full Calendar.
@@ -79,7 +79,75 @@ const combineDateTimeStrings = (date: string, time: string): string | null => {
     });
 };
 
-const DAYS = "UMTWRFS";
+const DAYS: DayOfWeek[] = ["U", "M", "T", "W", "R", "F", "S"];
+const DEFAULT_REPEAT_EVERY = 1;
+const DEFAULT_REPEAT_UNIT: RecurrenceUnit = "week";
+const RRULE_FREQUENCIES: Record<RecurrenceUnit, Options["freq"]> = {
+    day: RRule.DAILY,
+    week: RRule.WEEKLY,
+    month: RRule.MONTHLY,
+    year: RRule.YEARLY,
+};
+const RRULE_WEEKDAYS: Record<DayOfWeek, Weekday> = {
+    U: RRule.SU,
+    M: RRule.MO,
+    T: RRule.TU,
+    W: RRule.WE,
+    R: RRule.TH,
+    F: RRule.FR,
+    S: RRule.SA,
+};
+
+const recurringEventProps = (
+    frontmatter: Extract<OFCEvent, { type: "recurring" }>
+) => ({
+    isTask: false,
+    daysOfWeek: frontmatter.daysOfWeek?.map((c) => DAYS.indexOf(c)),
+    startRecur: frontmatter.startRecur,
+    endRecur: frontmatter.endRecur,
+    repeatEvery: frontmatter.repeatEvery || DEFAULT_REPEAT_EVERY,
+    repeatUnit: frontmatter.repeatUnit || DEFAULT_REPEAT_UNIT,
+});
+
+const getRecurringStart = (
+    frontmatter: Extract<OFCEvent, { type: "recurring" }>
+): DateTime | null => {
+    if (!frontmatter.startRecur) {
+        return null;
+    }
+    if (frontmatter.allDay) {
+        return DateTime.fromISO(frontmatter.startRecur);
+    }
+    const start = combineDateTimeStrings(
+        frontmatter.startRecur,
+        frontmatter.startTime
+    );
+    return start ? DateTime.fromISO(start) : null;
+};
+
+const getDuration = (frontmatter: OFCEvent): string | undefined => {
+    if (frontmatter.allDay || !frontmatter.endTime) {
+        return undefined;
+    }
+    const startTime = parseTime(frontmatter.startTime);
+    const endTime = parseTime(frontmatter.endTime);
+    const duration = startTime && endTime?.minus(startTime);
+    return duration?.toISOTime({
+        includePrefix: false,
+        suppressMilliseconds: true,
+        suppressSeconds: true,
+    });
+};
+
+const datePropToIsoDate = (value: unknown): string | undefined => {
+    if (value instanceof Date) {
+        return getDate(value);
+    }
+    if (typeof value === "string") {
+        return value.slice(0, 10);
+    }
+    return undefined;
+};
 
 export function dateEndpointsToFrontmatter(
     start: Date,
@@ -112,13 +180,49 @@ export function toEventInput(
         allDay: frontmatter.allDay,
     };
     if (frontmatter.type === "recurring") {
-        event = {
-            ...event,
-            daysOfWeek: frontmatter.daysOfWeek.map((c) => DAYS.indexOf(c)),
-            startRecur: frontmatter.startRecur,
-            endRecur: frontmatter.endRecur,
-            extendedProps: { isTask: false },
-        };
+        const repeatEvery = frontmatter.repeatEvery || DEFAULT_REPEAT_EVERY;
+        const repeatUnit = frontmatter.repeatUnit || DEFAULT_REPEAT_UNIT;
+        const daysOfWeek = frontmatter.daysOfWeek || [];
+        const shouldUseSimpleRecurring =
+            repeatEvery === DEFAULT_REPEAT_EVERY &&
+            repeatUnit === DEFAULT_REPEAT_UNIT;
+
+        if (shouldUseSimpleRecurring) {
+            event = {
+                ...event,
+                daysOfWeek: daysOfWeek.map((c) => DAYS.indexOf(c)),
+                startRecur: frontmatter.startRecur,
+                endRecur: frontmatter.endRecur,
+                extendedProps: recurringEventProps(frontmatter),
+            };
+        } else {
+            const dtstart = getRecurringStart(frontmatter);
+            if (dtstart === null) {
+                return null;
+            }
+
+            const options: Partial<Options> = {
+                freq: RRULE_FREQUENCIES[repeatUnit],
+                interval: repeatEvery,
+                dtstart: dtstart.toJSDate(),
+            };
+            if (repeatUnit === "week" && daysOfWeek.length > 0) {
+                options.byweekday = daysOfWeek.map(
+                    (day) => RRULE_WEEKDAYS[day]
+                );
+            }
+            if (frontmatter.endRecur) {
+                options.until = DateTime.fromISO(frontmatter.endRecur)
+                    .minus({ millisecond: 1 })
+                    .toJSDate();
+            }
+
+            event = {
+                ...event,
+                rrule: new RRule(options).toString(),
+                extendedProps: recurringEventProps(frontmatter),
+            };
+        }
         if (!frontmatter.allDay) {
             event = {
                 ...event,
@@ -126,6 +230,9 @@ export function toEventInput(
                 endTime: frontmatter.endTime
                     ? normalizeTimeString(frontmatter.endTime)
                     : undefined,
+                duration: shouldUseSimpleRecurring
+                    ? undefined
+                    : getDuration(frontmatter),
             };
         }
     } else if (frontmatter.type === "rrule") {
@@ -171,17 +278,9 @@ export function toEventInput(
         };
 
         if (!frontmatter.allDay) {
-            const startTime = parseTime(frontmatter.startTime);
-            if (startTime && frontmatter.endTime) {
-                const endTime = parseTime(frontmatter.endTime);
-                const duration = endTime?.minus(startTime);
-                if (duration) {
-                    event.duration = duration.toISOTime({
-                        includePrefix: false,
-                        suppressMilliseconds: true,
-                        suppressSeconds: true,
-                    });
-                }
+            const duration = getDuration(frontmatter);
+            if (duration) {
+                event.duration = duration;
             }
         }
     } else if (frontmatter.type === "single") {
@@ -234,9 +333,12 @@ export function toEventInput(
 }
 
 export function fromEventApi(event: EventApi): OFCEvent {
-    const isRecurring: boolean = event.extendedProps.daysOfWeek !== undefined;
+    const isRecurring: boolean =
+        event.extendedProps.repeatUnit !== undefined ||
+        event.extendedProps.daysOfWeek !== undefined;
     const startDate = getDate(event.start as Date);
     const endDate = getDate(event.end as Date);
+    const daysOfWeek = event.extendedProps.daysOfWeek as number[] | undefined;
     return {
         title: event.title,
         ...(event.allDay
@@ -250,15 +352,17 @@ export function fromEventApi(event: EventApi): OFCEvent {
         ...(isRecurring
             ? {
                   type: "recurring",
-                  daysOfWeek: event.extendedProps.daysOfWeek.map(
-                      (i: number) => DAYS[i]
-                  ),
-                  startRecur:
-                      event.extendedProps.startRecur &&
-                      getDate(event.extendedProps.startRecur),
-                  endRecur:
-                      event.extendedProps.endRecur &&
-                      getDate(event.extendedProps.endRecur),
+                  ...(daysOfWeek
+                      ? {
+                            daysOfWeek: daysOfWeek.map((i: number) => DAYS[i]),
+                        }
+                      : {}),
+                  repeatEvery:
+                      event.extendedProps.repeatEvery || DEFAULT_REPEAT_EVERY,
+                  repeatUnit:
+                      event.extendedProps.repeatUnit || DEFAULT_REPEAT_UNIT,
+                  startRecur: datePropToIsoDate(event.extendedProps.startRecur),
+                  endRecur: datePropToIsoDate(event.extendedProps.endRecur),
               }
             : {
                   type: "single",

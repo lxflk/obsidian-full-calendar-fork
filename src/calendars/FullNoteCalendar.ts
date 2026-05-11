@@ -1,9 +1,28 @@
-import { TFile, TFolder, parseYaml } from "obsidian";
+import { TFile, TFolder } from "obsidian";
 import { rrulestr } from "rrule";
 import { EventPathLocation } from "../core/EventStore";
 import { ObsidianInterface } from "../ObsidianAdapter";
 import { OFCEvent, EventLocation, validateEvent } from "../types";
 import { EditableCalendar, EditableEventResponse } from "./EditableCalendar";
+
+const pluralize = (count: number, unit: string): string =>
+    count === 1 ? unit : `${unit}s`;
+
+const recurringDescription = (
+    event: Extract<OFCEvent, { type: "recurring" }>
+): string => {
+    const repeatEvery = event.repeatEvery || 1;
+    const repeatUnit = event.repeatUnit || "week";
+    const rhythm =
+        repeatEvery === 1
+            ? `Every ${repeatUnit}`
+            : `Every ${repeatEvery} ${pluralize(repeatEvery, repeatUnit)}`;
+    const days =
+        repeatUnit === "week" && event.daysOfWeek?.length
+            ? ` on ${event.daysOfWeek.join(",")}`
+            : "";
+    return `${rhythm}${days}`;
+};
 
 const basenameFromEvent = (event: OFCEvent): string => {
     switch (event.type) {
@@ -11,7 +30,7 @@ const basenameFromEvent = (event: OFCEvent): string => {
         case "single":
             return `${event.date} ${event.title}`;
         case "recurring":
-            return `(Every ${event.daysOfWeek.join(",")}) ${event.title}`;
+            return `(${recurringDescription(event)}) ${event.title}`;
         case "rrule":
             return `(${rrulestr(event.rrule).toText()}) ${event.title}`;
     }
@@ -62,7 +81,7 @@ function replaceFrontmatter(page: string, newFrontmatter: string): string {
     return `---\n${newFrontmatter}---${extractPageContents(page)}`;
 }
 
-type PrintableAtom = Array<number | string> | number | string | boolean;
+type PrintableAtom = Array<number | string> | number | string | boolean | null;
 
 function stringifyYamlAtom(v: PrintableAtom): string {
     let result = "";
@@ -94,7 +113,12 @@ function newFrontmatter(fields: Partial<OFCEvent>): string {
     );
 }
 
-function modifyFrontmatterString(
+const getTopLevelYamlKey = (line: string): string | null => {
+    const match = line.match(/^([^:#\s][^:]*):(?:\s|$)/);
+    return match ? match[1].trim() : null;
+};
+
+export function modifyFrontmatterString(
     page: string,
     modifications: Partial<OFCEvent>
 ): string {
@@ -107,23 +131,28 @@ function modifyFrontmatterString(
         page = "\n" + page;
     } else {
         const linesAdded: Set<string | number | symbol> = new Set();
+        let skippingOldValueLines = false;
         // Modify rows in-place.
         for (let i = 0; i < frontmatter.length; i++) {
             const line: string = frontmatter[i];
-            const obj: Record<any, any> | null = parseYaml(line);
-            if (!obj) {
+            if (line.trim() === "") {
                 continue;
             }
 
-            const keys = Object.keys(obj) as [keyof OFCEvent];
-            if (keys.length !== 1) {
-                throw new Error("One YAML line parsed to multiple keys.");
+            const key = getTopLevelYamlKey(line) as keyof OFCEvent | null;
+            if (!key) {
+                if (!skippingOldValueLines) {
+                    newFrontmatter.push(line);
+                }
+                continue;
             }
-            const key = keys[0];
+
+            skippingOldValueLines = false;
             linesAdded.add(key);
             const newVal: PrintableAtom | undefined = modifications[key];
             if (newVal !== undefined) {
                 newFrontmatter.push(stringifyYamlLine(key, newVal));
+                skippingOldValueLines = true;
             } else {
                 // Just push the old line if we don't have a modification.
                 newFrontmatter.push(line);

@@ -63,6 +63,10 @@ export const CommonSchema = z.object({
     id: z.string().optional(),
 });
 
+export const DayOfWeekSchema = z.enum(["U", "M", "T", "W", "R", "F", "S"]);
+
+export const RecurrenceUnitSchema = z.enum(["day", "week", "month", "year"]);
+
 export const EventSchema = z.discriminatedUnion("type", [
     z.object({
         type: z.literal("single"),
@@ -74,7 +78,9 @@ export const EventSchema = z.discriminatedUnion("type", [
     }),
     z.object({
         type: z.literal("recurring"),
-        daysOfWeek: z.array(z.enum(["U", "M", "T", "W", "R", "F", "S"])),
+        daysOfWeek: z.array(DayOfWeekSchema).optional(),
+        repeatEvery: z.number().int().min(1).optional(),
+        repeatUnit: RecurrenceUnitSchema.optional(),
         startRecur: ParsedDate.optional(),
         endRecur: ParsedDate.optional(),
     }),
@@ -90,6 +96,8 @@ type EventType = z.infer<typeof EventSchema>;
 type TimeType = z.infer<typeof TimeSchema>;
 type CommonType = z.infer<typeof CommonSchema>;
 
+export type DayOfWeek = z.infer<typeof DayOfWeekSchema>;
+export type RecurrenceUnit = z.infer<typeof RecurrenceUnitSchema>;
 export type OFCEvent = CommonType & TimeType & EventType;
 
 export function parseEvent(obj: unknown): OFCEvent {
